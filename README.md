@@ -11,7 +11,7 @@ End-to-end containerized data engineering pipeline monitoring live commercial ai
 | 2 | `rabbitmq` | Durable `batches.raw`, delayed TTL `batches.retry` (5s -> raw), `batches.dlq`, Prometheus plugin | `5672`, `15672`, (`15692` internal) |
 | 3 | `redis` | Cross-worker sliding track history for holding-pattern detection + Pub/Sub WebSocket fanout | `6379` (internal) |
 | 4 | `ingestor` | Fetches OpenSky + METAR every 2 min, scans `staging/inbox/` every 10s, atomic writes, pushes Pushgateway metrics | — |
-| 5 | `worker` (x4) | Scaled transformation workers (`prefetch_count=1`), Haversine ETA, holding detection, risk scoring, manual acks | `8001` (internal `/metrics`) |
+| 5 | `worker` (x4) | Scaled transformation workers   (`prefetch_count=1`),  Haversine ETA, holding detection, risk scoring, manual acks | `8001` (internal `/metrics`) |
 | 6 | `api` | FastAPI REST + WebSocket (`/ws/telemetry`) bridged to Redis Pub/Sub | `8000` |
 | 7 | `dashboard` | Nginx serving self-contained dark-mode SVG Radar UI + proxying `/api` and `/ws` | `8080` |
 | 8 | `pushgateway` | Collects push metrics from scheduled `ingestor` runs | `9091` |
