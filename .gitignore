@@ -1,0 +1,14 @@
+.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+staging/raw/*
+!staging/raw/.gitkeep
+staging/processed/*
+!staging/processed/.gitkeep
+staging/quarantine/*
+!staging/quarantine/.gitkeep
+postgres_data/
+grafana_data/
+rabbitmq_data/
+prometheus_data/

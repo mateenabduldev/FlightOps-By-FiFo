@@ -1,0 +1,216 @@
+name: flightops
+
+x-common-env: &common-env
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: 5432
+  POSTGRES_DB: ${POSTGRES_DB:-flightops}
+  POSTGRES_USER: ${POSTGRES_USER:-flightops_admin}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_flightops_2026}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_DEFAULT_USER:-flightops}
+  RABBITMQ_PASSWORD: ${RABBITMQ_DEFAULT_PASS:-change_me_rabbit_2026}
+  REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+  STAGING_DIR: /staging
+  WORKER_MAX_RETRIES: ${WORKER_MAX_RETRIES:-3}
+  WORKER_RETRY_TTL_MS: ${WORKER_RETRY_TTL_MS:-5000}
+
+services:
+  # 1. PostgreSQL (Idempotent sink & batch audit ledger)
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-flightops}
+      POSTGRES_USER: ${POSTGRES_USER:-flightops_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_flightops_2026}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [flightops_net]
+
+  # 2. RabbitMQ (Durable queue + delayed retry TTL + Dead-Letter Queue + Prometheus plugin)
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-flightops}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-change_me_rabbit_2026}
+    ports:
+      - "${RABBITMQ_AMQP_PORT:-5672}:5672"
+      - "${RABBITMQ_MGMT_PORT:-15672}:15672"
+    expose:
+      - "15692"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [flightops_net]
+
+  # 3. Redis (Cross-worker holding-pattern state + Pub/Sub fanout to WebSocket API)
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    expose:
+      - "6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [flightops_net]
+
+  # 4. Ingestor (Scheduled OpenSky/METAR fetcher + CSV inbox watcher -> Staging -> RabbitMQ)
+  ingestor:
+    build:
+      context: .
+      dockerfile: services/ingestor/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      FLIGHTOPS_MODE: ${FLIGHTOPS_MODE:-hybrid}
+      INGEST_INTERVAL_SECONDS: ${INGEST_INTERVAL_SECONDS:-120}
+      OPENSKY_BBOX_LAMIN: ${OPENSKY_BBOX_LAMIN:-23.5}
+      OPENSKY_BBOX_LOMIN: ${OPENSKY_BBOX_LOMIN:-60.5}
+      OPENSKY_BBOX_LAMAX: ${OPENSKY_BBOX_LAMAX:-37.5}
+      OPENSKY_BBOX_LOMAX: ${OPENSKY_BBOX_LOMAX:-77.5}
+      OPENSKY_CLIENT_ID: ${OPENSKY_CLIENT_ID:-}
+      OPENSKY_CLIENT_SECRET: ${OPENSKY_CLIENT_SECRET:-}
+      METAR_STATIONS: ${METAR_STATIONS:-OPLA,OPIS,OPKC}
+      PUSHGATEWAY_URL: http://pushgateway:9091
+    volumes:
+      - ./staging:/staging
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      pushgateway:
+        condition: service_started
+    networks: [flightops_net]
+
+  # 5. Transformation Workers (Scaled to 4 replicas; NO host port bindings or container_name!)
+  worker:
+    build:
+      context: .
+      dockerfile: services/worker/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      WORKER_METRICS_PORT: 8001
+      WORKER_SIM_DELAY_MS: ${WORKER_SIM_DELAY_MS:-250}
+    expose:
+      - "8001"
+    volumes:
+      - ./staging:/staging
+    deploy:
+      replicas: ${WORKER_REPLICAS:-4}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [flightops_net]
+
+  # 6. FastAPI WebSocket & REST API
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [flightops_net]
+
+  # 7. Dashboard UI (Nginx serving static UI & reverse-proxying /api and /ws)
+  dashboard:
+    build:
+      context: ./services/dashboard
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${DASHBOARD_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [flightops_net]
+
+  # 8. Prometheus Pushgateway (Receives batch stats from scheduled ingestor)
+  pushgateway:
+    image: prom/pushgateway:v1.9.0
+    restart: unless-stopped
+    ports:
+      - "${PUSHGATEWAY_PORT:-9091}:9091"
+    networks: [flightops_net]
+
+  # 9. Prometheus (Scrapes Pushgateway, RabbitMQ, API & all worker replicas via dns_sd)
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - pushgateway
+      - rabbitmq
+    networks: [flightops_net]
+
+  # 10. Grafana (Auto-provisioned Pipeline Health Dashboard & Alert Rules)
+  grafana:
+    image: grafana/grafana:11.2.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change_me_grafana_2026}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks: [flightops_net]
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  flightops_net:
+    driver: bridge

@@ -1,0 +1,161 @@
+﻿apiVersion: 1
+groups:
+  - orgId: 1
+    name: flightops_pipeline_alerts
+    folder: FlightOps
+    interval: 10s
+    rules:
+      - uid: alert_worker_down
+        title: WorkerDown
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 120
+              to: 0
+            datasourceUid: flightops_prom
+            model:
+              expr: count(up{job="flightops-workers"} == 1) OR vector(0)
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              conditions:
+                - evaluator:
+                    params: [4]
+                    type: lt
+        for: 30s
+        noDataState: Alerting
+        execErrState: Error
+        labels:
+          severity: critical
+          team: fifo
+        annotations:
+          summary: "Fewer than 4 FlightOps workers are healthy"
+          description: "Expected 4 worker replicas responding on :8001/metrics."
+
+      - uid: alert_queue_backlog
+        title: QueueBacklog
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 180
+              to: 0
+            datasourceUid: flightops_prom
+            model:
+              expr: sum(rabbitmq_queue_messages_ready{queue="batches.raw"}) OR vector(0)
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              conditions:
+                - evaluator:
+                    params: [10]
+                    type: gt
+        for: 45s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+          team: fifo
+        annotations:
+          summary: "RabbitMQ batches.raw backlog exceeds 10 messages"
+          description: "Consider scaling workers: docker compose up -d --scale worker=4 worker"
+
+      - uid: alert_dlq_growing
+        title: DeadLetterGrowing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: flightops_prom
+            model:
+              expr: sum(rabbitmq_queue_messages{queue="batches.dlq"}) OR vector(0)
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              conditions:
+                - evaluator:
+                    params: [0]
+                    type: gt
+        for: 15s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+          team: fifo
+        annotations:
+          summary: "Poison/malformed batch routed to batches.dlq"
+          description: "Inspect batches.dlq in RabbitMQ Management UI (:15672) and pipeline_batches."
+
+      - uid: alert_ingestor_stale
+        title: IngestorStale
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: flightops_prom
+            model:
+              expr: (time() - max(flightops_ingest_last_success_timestamp_seconds)) OR vector(0)
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              refId: C
+              conditions:
+                - evaluator:
+                    params: [300]
+                    type: gt
+        for: 30s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+          team: fifo
+        annotations:
+          summary: "No successful ingest batch pushed in >5 minutes"

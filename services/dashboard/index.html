@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FlightOps | Live Airspace &amp; Delay Telemetry</title>
+  <style>
+    :root {
+      --bg: #07101f;
+      --panel: #0d1b31;
+      --panel-border: #1e3557;
+      --text: #e6eefc;
+      --muted: #8aa0c2;
+      --cyan: #38bdf8;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --indigo: #818cf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at top right, #102446 0%, var(--bg) 52%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      min-height: 100vh;
+      padding: 18px 22px 32px;
+    }
+    .header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--panel-border);
+      margin-bottom: 18px;
+    }
+    .brand { display: flex; align-items: baseline; gap: 10px; }
+    .brand h1 { font-size: 1.25rem; letter-spacing: 0.06em; font-weight: 700; color: #f8fbff; }
+    .brand span { color: var(--muted); font-size: 0.92rem; }
+    .ws-badge {
+      display: inline-flex; align-items: center; gap: 8px; font-size: 0.82rem; font-weight: 600;
+      padding: 6px 12px; border-radius: 999px; background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.35); color: var(--emerald);
+    }
+    .ws-badge.off { background: rgba(244,63,94,0.12); border-color: rgba(244,63,94,0.4); color: var(--rose); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: pulse 1.8s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .card {
+      background: linear-gradient(160deg, rgba(16, 33, 60, 0.95), rgba(11, 22, 41, 0.95));
+      border: 1px solid var(--panel-border); border-radius: 12px; padding: 14px 16px;
+    }
+    .kpi-label { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+    .kpi-value { font-size: 1.55rem; font-weight: 700; }
+    .kpi-sub { font-size: 0.76rem; color: var(--muted); margin-top: 3px; }
+    .grid-main { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; margin-bottom: 16px; }
+    @media (max-width: 1050px) { .grid-main { grid-template-columns: 1fr; } }
+    .section-title { font-size: 0.78rem; letter-spacing: 0.09em; text-transform: uppercase; color: var(--cyan); font-weight: 600; margin-bottom: 10px; display:flex; justify-content:space-between; }
+    .radar-wrap { position: relative; width: 100%; height: 340px; border-radius: 10px; overflow: hidden; background: #040b16; border: 1px solid #162a48; }
+    svg#radar { width: 100%; height: 100%; display: block; }
+    .alerts-list { display: flex; flex-direction: column; gap: 9px; max-height: 340px; overflow-y: auto; padding-right: 4px; }
+    .alert-item {
+      padding: 10px 12px; border-radius: 8px; border-left: 3px solid var(--cyan);
+      background: rgba(15, 29, 52, 0.85); font-size: 0.82rem; line-height: 1.38;
+    }
+    .alert-item.holding { border-left-color: var(--amber); background: rgba(245, 158, 11, 0.08); }
+    .alert-item.weather { border-left-color: var(--rose); background: rgba(244, 63, 94, 0.08); }
+    .alert-title { font-weight: 700; margin-bottom: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+    th {
+      text-align: left; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em;
+      color: var(--muted); padding: 9px 10px; border-bottom: 1px solid var(--panel-border);
+    }
+    td { padding: 9px 10px; border-bottom: 1px solid rgba(30, 53, 87, 0.55); font-variant-numeric: tabular-nums; }
+    tr:hover td { background: rgba(56, 189, 248, 0.05); }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em;
+    }
+    .b-holding { background: rgba(245,158,11,0.18); color: var(--amber); border: 1px solid rgba(245,158,11,0.45); }
+    .b-high    { background: rgba(244,63,94,0.18);  color: var(--rose);  border: 1px solid rgba(244,63,94,0.45); }
+    .b-med     { background: rgba(129,140,248,0.18); color: var(--indigo); border: 1px solid rgba(129,140,248,0.45); }
+    .b-low     { background: rgba(16,185,129,0.15); color: var(--emerald); border: 1px solid rgba(16,185,129,0.35); }
+    .b-gnd     { background: rgba(138,160,194,0.15); color: var(--muted); border: 1px solid rgba(138,160,194,0.35); }
+    .footer-links { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.78rem; color: var(--muted); }
+    .footer-links a { color: var(--cyan); text-decoration: none; }
+    .scroll-x { overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <h1>FLIGHTOPS</h1>
+      <span>| Live Pakistani Airspace &amp; Weather Delay Telemetry (Team FiFo · UET Lahore)</span>
+    </div>
+    <div id="wsBadge" class="ws-badge off"><span class="dot"></span><span id="wsText">CONNECTING...</span></div>
+  </header>
+
+  <section class="kpis">
+    <div class="card">
+      <div class="kpi-label">Active Flights (Airspace)</div>
+      <div id="kpiActive" class="kpi-value" style="color:var(--cyan)">0</div>
+      <div id="kpiActiveSub" class="kpi-sub">OPLA · OPIS · OPKC corridor</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Holding Patterns</div>
+      <div id="kpiHolding" class="kpi-value" style="color:var(--amber)">0</div>
+      <div class="kpi-sub">Within 50 km &amp; &lt; 12,000 ft</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">OPLA (Lahore) Visibility</div>
+      <div id="kpiVis" class="kpi-value" style="color:var(--rose)">-- m</div>
+      <div id="kpiVisSub" class="kpi-sub">Min operational: 800 m</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">High Delay Risk</div>
+      <div id="kpiHighRisk" class="kpi-value" style="color:var(--rose)">0 Flights</div>
+      <div id="kpiBatches" class="kpi-sub">Last batch: waiting...</div>
+    </div>
+  </section>
+
+  <section class="grid-main">
+    <div class="card">
+      <div class="section-title">
+        <span>Pakistani Airspace Radar (OPLA / OPIS / OPKC)</span>
+        <span style="color:var(--muted);font-weight:400">Lat 23.5–37.5°N · Lon 60.5–77.5°E</span>
+      </div>
+      <div class="radar-wrap">
+        <svg id="radar" viewBox="0 0 760 360" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+    </div>
+    <div class="card">
+      <div class="section-title">
+        <span>Real-Time Operational Alerts</span>
+        <span id="alertCount" style="color:var(--muted);font-weight:400">0 events</span>
+      </div>
+      <div id="alerts" class="alerts-list">
+        <div class="alert-item">
+          <div class="alert-title" style="color:var(--cyan)">Awaiting Live Stream</div>
+          Connects over WebSocket to Redis Pub/Sub via FastAPI.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="section-title">
+      <span>Live Airspace Telemetry Table (Idempotent PostgreSQL + WS Push)</span>
+      <span id="filterHint" style="color:var(--muted);font-weight:400">Sorted by Holding &amp; Operational Risk</span>
+    </div>
+    <div class="scroll-x">
+      <table>
+        <thead>
+          <tr>
+            <th>Callsign</th>
+            <th>Route / Origin</th>
+            <th>Target</th>
+            <th>Alt (ft)</th>
+            <th>Speed</th>
+            <th>Dist</th>
+            <th>ETA</th>
+            <th>Status</th>
+            <th>Worker</th>
+          </tr>
+        </thead>
+        <tbody id="flightsBody">
+          <tr><td colspan="9" style="color:var(--muted);text-align:center;padding:20px;">Waiting for telemetry batches...</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="footer-links">
+      <span>Observability:</span>
+      <a href="http://localhost:3000" target="_blank">Grafana Dashboards (:3000)</a>
+      <a href="http://localhost:15672" target="_blank">RabbitMQ Management (:15672)</a>
+      <a href="http://localhost:9090" target="_blank">Prometheus (:9090)</a>
+      <a href="/api/integrity" target="_blank">SQL Integrity Check</a>
+    </div>
+  </section>
+
+  <script>
+    const flightsMap = new Map();
+    const weatherMap = new Map();
+    const airports = [
+      { airport_icao: "OPLA", iata_code: "LHE", city: "Lahore", lat: 31.5216, lon: 74.4036, min_vis_meters: 800 },
+      { airport_icao: "OPIS", iata_code: "ISB", city: "Islamabad", lat: 33.5605, lon: 72.8526, min_vis_meters: 800 },
+      { airport_icao: "OPKC", iata_code: "KHI", city: "Karachi", lat: 24.9065, lon: 67.1608, min_vis_meters: 800 }
+    ];
+    const alerts = [];
+
+    function pushAlert(kind, title, body) {
+      alerts.unshift({ kind, title, body, ts: new Date().toLocaleTimeString() });
+      if (alerts.length > 24) alerts.pop();
+      renderAlerts();
+    }
+
+    function renderAlerts() {
+      document.getElementById("alertCount").textContent = alerts.length + " events";
+      const container = document.getElementById("alerts");
+      container.innerHTML = alerts.map(a => `
+        <div class="alert-item ${a.kind}">
+          <div class="alert-title" style="color:${a.kind==='holding'?'var(--amber)':a.kind==='weather'?'var(--rose)':'var(--cyan)'}">
+            ${a.title} <span style="font-weight:400;color:var(--muted);float:right">${a.ts}</span>
+          </div>
+          <div>${a.body}</div>
+        </div>
+      `).join("");
+    }
+
+    function project(lat, lon) {
+      // Bounding box: lon 64..77, lat 23.5..36.0 mapped cleanly onto 760x360 SVG
+      const x = ((lon - 64.0) / (77.0 - 64.0)) * 700 + 30;
+      const y = ((35.8 - lat) / (35.8 - 23.5)) * 310 + 25;
+      return [Math.max(16, Math.min(744, x)), Math.max(16, Math.min(344, y))];
+    }
+
+    function renderRadar() {
+      const svg = document.getElementById("radar");
+      let out = `
+        <defs>
+          <radialGradient id="rg" cx="50%" cy="50%" r="60%">
+            <stop offset="0%" stop-color="rgba(56,189,248,0.08)"/>
+            <stop offset="100%" stop-color="rgba(4,11,22,0)"/>
+          </radialGradient>
+        </defs>
+        <rect width="760" height="360" fill="url(#rg)"/>
+      `;
+      // Lat/Lon grid lines
+      for (let lon = 66; lon <= 76; lon += 2) {
+        const [x] = project(30, lon);
+        out += `<line x1="${x}" y1="0" x2="${x}" y2="360" stroke="#11243f" stroke-dasharray="3,5"/>`;
+        out += `<text x="${x+4}" y="352" fill="#4f6b94" font-size="10">${lon}°E</text>`;
+      }
+      for (let lat = 24; lat <= 35; lat += 2) {
+        const [, y] = project(lat, 70);
+        out += `<line x1="0" y1="${y}" x2="760" y2="${y}" stroke="#11243f" stroke-dasharray="3,5"/>`;
+        out += `<text x="6" y="${y-4}" fill="#4f6b94" font-size="10">${lat}°N</text>`;
+      }
+      // Airports + 50 km holding rings
+      for (const ap of airports) {
+        const [x, y] = project(ap.lat, ap.lon);
+        const wx = weatherMap.get(ap.airport_icao);
+        const lowVis = wx && wx.visibility_m !== null && wx.visibility_m < (ap.min_vis_meters || 800);
+        out += `<circle cx="${x}" cy="${y}" r="26" fill="${lowVis?'rgba(244,63,94,0.10)':'rgba(56,189,248,0.06)'}" stroke="${lowVis?'#f43f5e':'#38bdf8'}" stroke-dasharray="4,3" stroke-opacity="0.65"/>`;
+        out += `<rect x="${x-4}" y="${y-4}" width="8" height="8" rx="1" fill="${lowVis?'#f43f5e':'#38bdf8'}"/>`;
+        const visLbl = wx && wx.visibility_m !== null ? `${wx.visibility_m}m ${wx.flight_cat}` : "NO METAR";
+        out += `<text x="${x+10}" y="${y-2}" fill="#e6eefc" font-size="11" font-weight="700">${ap.airport_icao} (${ap.iata_code||""})</text>`;
+        out += `<text x="${x+10}" y="${y+11}" fill="${lowVis?'#fb7185':'#8aa0c2'}" font-size="9.5">${visLbl}</text>`;
+      }
+      // Aircraft arrows
+      for (const f of flightsMap.values()) {
+        const [x, y] = project(f.lat, f.lon);
+        const color = f.on_ground ? "#64748b" : f.is_holding ? "#f59e0b" : f.risk_level === "HIGH" ? "#f43f5e" : f.risk_level === "MEDIUM" ? "#818cf8" : "#10b981";
+        const hdg = f.heading_deg || 0;
+        if (f.is_holding) {
+          out += `<circle cx="${x}" cy="${y}" r="11" fill="none" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="3,2"/>`;
+        }
+        out += `<g transform="translate(${x},${y}) rotate(${hdg})">
+                  <polygon points="0,-7 4.8,6 0,3.2 -4.8,6" fill="${color}" />
+                </g>`;
+        out += `<text x="${x+8}" y="${y+3}" fill="${color}" font-size="9.5" font-weight="600">${f.callsign||f.icao24}</text>`;
+      }
+      svg.innerHTML = out;
+    }
+
+    function renderAll() {
+      const list = Array.from(flightsMap.values()).sort((a, b) => {
+        const rank = f => f.is_holding ? 0 : f.risk_level === "HIGH" ? 1 : f.risk_level === "MEDIUM" ? 2 : f.on_ground ? 4 : 3;
+        return rank(a) - rank(b) || (a.dist_km ?? 9999) - (b.dist_km ?? 9999);
+      });
+      const holdingCount = list.filter(f => f.is_holding).length;
+      const highRiskCount = list.filter(f => f.risk_level === "HIGH").length;
+      const opla = weatherMap.get("OPLA");
+
+      document.getElementById("kpiActive").textContent = list.length;
+      document.getElementById("kpiHolding").textContent = holdingCount;
+      document.getElementById("kpiHighRisk").textContent = highRiskCount + " Flights";
+      if (opla && opla.visibility_m !== null) {
+        const el = document.getElementById("kpiVis");
+        el.textContent = `${opla.visibility_m} m (${opla.weather_code || opla.flight_cat})`;
+        el.style.color = opla.visibility_m < 800 ? "var(--rose)" : "var(--emerald)";
+        document.getElementById("kpiVisSub").textContent = `Category: ${opla.flight_cat} · Wind: ${opla.wind_kt ?? "--"} kt · Min: 800 m`;
+      }
+
+      const tbody = document.getElementById("flightsBody");
+      if (!list.length) return;
+      tbody.innerHTML = list.map(f => {
+        const route = (f.origin_iata && f.dest_iata) ? `${f.origin_iata} → ${f.dest_iata}` : (f.origin_country || "--");
+        let badge = `<span class="badge b-low">ON TIME</span>`;
+        if (f.on_ground) badge = `<span class="badge b-gnd">ON GROUND</span>`;
+        else if (f.is_holding) badge = `<span class="badge b-holding">HOLDING</span>`;
+        else if (f.risk_level === "HIGH") badge = `<span class="badge b-high">HIGH RISK</span>`;
+        else if (f.risk_level === "MEDIUM") badge = `<span class="badge b-med">MEDIUM</span>`;
+        return `<tr>
+          <td><strong>${f.callsign || f.icao24.toUpperCase()}</strong></td>
+          <td>${route}</td>
+          <td>${f.target_icao || "--"}</td>
+          <td>${f.alt_ft !== null ? Number(f.alt_ft).toLocaleString() : "--"}</td>
+          <td>${f.speed_kmh !== null ? Math.round(f.speed_kmh) + " km/h" : "--"}</td>
+          <td>${f.dist_km !== null ? Number(f.dist_km).toFixed(1) + " km" : "--"}</td>
+          <td>${f.eta_minutes !== null ? f.eta_minutes + " min" : "--"}</td>
+          <td>${badge}</td>
+          <td style="color:var(--muted);font-size:0.76rem">${f.processed_by || "--"}</td>
+        </tr>`;
+      }).join("");
+
+      renderRadar();
+    }
+
+    function connectWS() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws/telemetry`);
+      const badge = document.getElementById("wsBadge");
+      const txt = document.getElementById("wsText");
+
+      ws.onopen = () => {
+        badge.classList.remove("off");
+        txt.textContent = "WS CONNECTED (Live Stream)";
+        window._wsPing && clearInterval(window._wsPing);
+        window._wsPing = setInterval(() => { if (ws.readyState === 1) ws.send("ping"); }, 25000);
+      };
+      ws.onclose = () => {
+        badge.classList.add("off");
+        txt.textContent = "DISCONNECTED — Retrying...";
+        setTimeout(connectWS, 2500);
+      };
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "snapshot") {
+          (msg.flights || []).forEach(f => flightsMap.set(f.icao24, f));
+          (msg.weather || []).forEach(w => weatherMap.set(w.airport_icao, w));
+          if (msg.airports && msg.airports.length) {
+            airports.length = 0;
+            msg.airports.forEach(a => airports.push(a));
+          }
+          if (msg.batches && msg.batches.length) {
+            const b = msg.batches[0];
+            document.getElementById("kpiBatches").textContent = `Last: ${b.source} (${b.record_count} rows · ${b.status})`;
+          }
+          renderAll();
+        } else if (msg.type === "telemetry_update") {
+          (msg.flights || []).forEach(f => flightsMap.set(f.icao24, { ...f, processed_by: msg.worker_id }));
+          renderAll();
+        } else if (msg.type === "weather_update") {
+          (msg.weather || []).forEach(w => weatherMap.set(w.airport_icao, w));
+          renderAll();
+        } else if (msg.type === "holding_alert") {
+          pushAlert("holding", `HOLDING ALERT: ${msg.callsign}`,
+            `${msg.reason || "Holding orbit detected"}. Target ${msg.target_icao} vis: ${msg.visibility_m ?? "?"} m &lt; ${msg.min_vis_meters} m min.`);
+        } else if (msg.type === "weather_alert") {
+          pushAlert("weather", `WEATHER HAZARD: ${msg.airport_icao} (${msg.city})`,
+            `${msg.weather_code} · Visibility ${msg.visibility_m} m below ${msg.min_vis_meters} m min (${msg.flight_cat}).`);
+        } else if (msg.type === "batch_done") {
+          document.getElementById("kpiBatches").textContent = `Last: ${msg.source} (${msg.record_count} rows by ${msg.worker_id})`;
+          pushAlert("info", `BATCH ${msg.batch_id} · ${msg.source.toUpperCase()}`,
+            `${msg.record_count} records upserted by <strong>${msg.worker_id}</strong>.`);
+        }
+      };
+    }
+    connectWS();
+  </script>
+</body>
+</html>

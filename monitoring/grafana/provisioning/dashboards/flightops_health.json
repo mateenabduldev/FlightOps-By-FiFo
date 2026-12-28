@@ -1,0 +1,293 @@
+{
+  "uid": "flightops-pipeline-health",
+  "title": "FlightOps Pipeline Health & Telemetry",
+  "tags": [
+    "flightops",
+    "rabbitmq",
+    "workers",
+    "uet"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Active Worker Replicas",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "flightops_prom"
+      },
+      "targets": [
+        {
+          "expr": "count(up{job=\"flightops-workers\"} == 1) OR vector(0)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              },
+              {
+                "color": "green",
+                "value": 4
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "batches.raw Queue Ready",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "flightops_prom"
+      },
+      "targets": [
+        {
+          "expr": "sum(rabbitmq_queue_messages_ready{queue=\"batches.raw\"}) OR vector(0)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 5
+              },
+              {
+                "color": "red",
+                "value": 15
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "batches.dlq Messages",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "flightops_prom"
+      },
+      "targets": [
+        {
+          "expr": "sum(rabbitmq_queue_messages{queue=\"batches.dlq\"}) OR vector(0)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Seconds Since Last Ingest",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "flightops_prom"
+      },
+      "targets": [
+        {
+          "expr": "time() - max(flightops_ingest_last_success_timestamp_seconds)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 180
+              },
+              {
+                "color": "red",
+                "value": 300
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "RabbitMQ Queue Depth (Ready vs Unacked vs Retry vs DLQ)",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "flightops_prom"
+      },
+      "targets": [
+        {
+          "expr": "rabbitmq_queue_messages_ready{queue=\"batches.raw\"}",
+          "legendFormat": "raw_ready",
+          "refId": "A"
+        },
+        {
+          "expr": "rabbitmq_queue_messages_unacked{queue=\"batches.raw\"}",
+          "legendFormat": "raw_unacked",
+          "refId": "B"
+        },
+        {
+          "expr": "rabbitmq_queue_messages{queue=\"batches.retry\"}",
+          "legendFormat": "retry_waiting",
+          "refId": "C"
+        },
+        {
+          "expr": "rabbitmq_queue_messages{queue=\"batches.dlq\"}",
+          "legendFormat": "dlq",
+          "refId": "D"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Worker Batches Processed (by Replica)",
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "flightops_prom"
+      },
+      "targets": [
+        {
+          "expr": "sum by (worker_id) (rate(flightops_worker_batches_processed_total{status=\"done\"}[1m]) * 60)",
+          "legendFormat": "{{worker_id}} (batches/min)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Worker Batch Latency p95 (seconds)",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "flightops_prom"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(flightops_worker_processing_duration_seconds_bucket[2m])) by (le))",
+          "legendFormat": "p95 processing latency",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Active Holding & High-Risk Flights by Airport",
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 7
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "flightops_prom"
+      },
+      "targets": [
+        {
+          "expr": "max by (airport_icao) (flightops_holding_aircraft_gauge)",
+          "legendFormat": "holding {{airport_icao}}",
+          "refId": "A"
+        },
+        {
+          "expr": "max by (airport_icao) (flightops_high_risk_aircraft_gauge)",
+          "legendFormat": "high_risk {{airport_icao}}",
+          "refId": "B"
+        }
+      ]
+    }
+  ]
+}
